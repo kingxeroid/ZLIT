@@ -189,7 +189,7 @@ export default function Collections() {
     let imageUrl;
 
     try {
-      imageUrl = await uploadService.productImage(form.image);
+      imageUrl = await uploadService.collectionImage(form.image);
       console.log("STEP 2: Image uploaded:", imageUrl);
     } catch (error) {
       console.error("UPLOAD REQUEST FAILED:", error);

@@ -1,49 +1,48 @@
 
 import { supabase } from "./supabase";
 
-async function getEdgeFunctionError(error) {
-  const context = error?.context;
-
-  if (context && typeof context.clone === "function") {
-    try {
-      const response = context.clone();
-      const body = await response.json();
-
-      return (
-        body?.error ||
-        body?.message ||
-        `Edge Function failed (${response.status})`
-      );
-    } catch {
-      return `Edge Function failed (${context.status || "unknown status"})`;
-    }
-  }
-
-  return error?.message || "Unknown Edge Function error.";
-}
-
 export const orderService = {
+  // GET GLOBAL DELIVERY FEE
   async getDeliveryFee() {
-  const { data, error } = await supabase
-    .from("site_settings")
-    .select("setting_value")
-    .eq("setting_key", "delivery_fee")
-    .maybeSingle();
+    const { data, error } = await supabase
+      .from("site_settings")
+      .select("setting_value")
+      .eq("setting_key", "delivery_fee")
+      .maybeSingle();
 
-  if (error) throw error;
+    if (error) throw error;
 
-  const fee = Number(data?.setting_value ?? 0);
+    const fee = Number(data?.setting_value ?? 0);
 
-  if (!Number.isFinite(fee) || fee < 0) {
-    throw new Error("The store delivery fee is invalid.");
-  }
+    if (!Number.isFinite(fee) || fee < 0) {
+      throw new Error("The store delivery fee is invalid.");
+    }
 
-  return fee;
-},
-  /**
-   * Creates a checkout session without creating an order.
-   * Returns the session UUID from create_zlit_checkout_session.
-   */
+    return fee;
+  },
+
+  // GET CHECKOUT WHATSAPP NUMBER
+  async getCheckoutWhatsAppNumber() {
+    const { data, error } = await supabase
+      .from("site_settings")
+      .select("setting_value")
+      .eq("setting_key", "whatsapp_number")
+      .maybeSingle();
+
+    if (error) throw error;
+
+    const number = String(data?.setting_value || "").replace(/\D/g, "");
+
+    if (!/^234\d{10}$/.test(number)) {
+      throw new Error(
+        "The store WhatsApp checkout number has not been configured correctly."
+      );
+    }
+
+    return number;
+  },
+
+  // CREATE CHECKOUT SESSION
   async createCheckoutSession({ customer, note, deliveryFee = 0 }) {
     const {
       fullName,
@@ -64,7 +63,6 @@ export const orderService = {
     if (!user) {
       throw new Error("Please log in before checking out.");
     }
-    
 
     const { data: sessionId, error } = await supabase.rpc(
       "create_zlit_checkout_session",
@@ -92,59 +90,29 @@ export const orderService = {
     return { id: sessionId };
   },
 
-  /**
-   * Initializes Paystack using a checkout session ID.
-   */
-  async initializePayment(sessionId) {
+  // SUBMIT WHATSAPP ORDER REQUEST
+  async submitWhatsAppOrder(sessionId) {
     if (!sessionId) {
       throw new Error("A checkout session ID is required.");
     }
 
-    const { data, error } = await supabase.functions.invoke(
-      "initialize-payment",
+    const { data, error } = await supabase.rpc(
+      "submit_zlit_whatsapp_order",
       {
-        body: { sessionId },
+        p_session_id: sessionId,
       }
     );
 
-    if (error) {
-      const message = await getEdgeFunctionError(error);
-      console.error("INITIALIZE PAYMENT ERROR:", error);
-      throw new Error(message);
-    }
+    if (error) throw error;
 
-    if (!data?.success || !data?.authorization_url) {
-      throw new Error(
-        data?.error || "Paystack did not return a payment URL."
-      );
+    if (!data) {
+      throw new Error("Your WhatsApp order request could not be submitted.");
     }
 
     return data;
   },
 
-  /**
-   * Verifies a Paystack transaction.
-   */
-  async verifyPayment(reference) {
-    const { data, error } = await supabase.functions.invoke(
-      "verify-payment",
-      {
-        body: { reference },
-      }
-    );
-
-    if (error) {
-      const message = await getEdgeFunctionError(error);
-      console.error("VERIFY PAYMENT ERROR:", error);
-      throw new Error(message);
-    }
-
-    return data;
-  },
-
-  /**
-   * Gets the customer's orders.
-   */
+  // GET CUSTOMER ORDERS
   async getMyOrders(userId) {
     const { data, error } = await supabase
       .from("orders")
@@ -157,9 +125,7 @@ export const orderService = {
     return data || [];
   },
 
-  /**
-   * Gets one customer's order.
-   */
+  // GET ONE CUSTOMER ORDER
   async getOrder(orderId, userId) {
     const { data, error } = await supabase
       .from("orders")
@@ -173,9 +139,7 @@ export const orderService = {
     return data;
   },
 
-  /**
-   * Gets all orders for admin.
-   */
+  // GET ALL ADMIN ORDERS
   async listAll() {
     const { data, error } = await supabase
       .from("orders")
@@ -187,9 +151,61 @@ export const orderService = {
     return data || [];
   },
 
-  /**
-   * Preserves your original admin order status RPCs.
-   */
+  // GET AWAITING WHATSAPP REQUESTS
+  async getWhatsAppRequests() {
+    const { data, error } = await supabase.rpc(
+      "get_zlit_whatsapp_requests"
+    );
+
+    if (error) throw error;
+
+    if (Array.isArray(data)) return data;
+
+    if (Array.isArray(data?.requests)) {
+      return data.requests;
+    }
+
+    return [];
+  },
+
+  // CONFIRM WHATSAPP ORDER
+  async confirmWhatsAppOrder(sessionId) {
+    if (!sessionId) {
+      throw new Error("A checkout session ID is required.");
+    }
+
+    const { data, error } = await supabase.rpc(
+      "confirm_zlit_whatsapp_order",
+      {
+        p_session_id: sessionId,
+      }
+    );
+
+    if (error) throw error;
+
+    return data;
+  },
+
+  // REJECT WHATSAPP ORDER
+  async rejectWhatsAppOrder(sessionId, reason = null) {
+    if (!sessionId) {
+      throw new Error("A checkout session ID is required.");
+    }
+
+    const { data, error } = await supabase.rpc(
+      "reject_zlit_whatsapp_order",
+      {
+        p_session_id: sessionId,
+        p_reason: reason,
+      }
+    );
+
+    if (error) throw error;
+
+    return data;
+  },
+
+  // UPDATE EXISTING ORDER STATUS
   async updateStatus(id, status, adminNote = null) {
     const functions = {
       confirmed: "confirm_order",
@@ -221,5 +237,19 @@ export const orderService = {
 
     return data;
   },
+
+  
+async getMyWhatsAppRequests() {
+  const { data, error } = await supabase.rpc(
+    "get_my_zlit_whatsapp_requests"
+  );
+
+  if (error) throw error;
+
+  if (Array.isArray(data)) return data;
+
+  return data?.requests || data?.data || [];
+},
+
 };
 

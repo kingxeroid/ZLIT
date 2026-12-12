@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   AlertCircle,
+  MessageCircle,
 } from "lucide-react";
 
 import useCart from "../../hooks/useCart";
@@ -54,7 +55,7 @@ export default function Checkout() {
         const fee = await orderService.getDeliveryFee();
 
         if (active) {
-          setDeliveryFee(fee);
+          setDeliveryFee(Number(fee || 0));
         }
       } catch (err) {
         console.error("Delivery fee error:", err);
@@ -84,6 +85,9 @@ export default function Checkout() {
       [name]: value,
     }));
   };
+
+  const formatMoney = (amount) =>
+    `₦${Number(amount || 0).toLocaleString("en-NG")}`;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -116,9 +120,24 @@ export default function Checkout() {
       return;
     }
 
+    // Open a blank tab immediately to avoid popup blocking
+    // while the Supabase requests are processing.
+    const whatsappWindow = window.open("", "_blank");
+
     try {
       setSubmitting(true);
 
+      // Get the latest seller WhatsApp number.
+      const whatsappNumber =
+        await orderService.getCheckoutWhatsAppNumber();
+
+      if (!whatsappNumber) {
+        throw new Error(
+          "The store WhatsApp number is not configured. Please contact the store."
+        );
+      }
+
+      // Create the checkout session in Supabase.
       const session = await orderService.createCheckoutSession({
         customer: form,
         note: form.notes,
@@ -126,20 +145,133 @@ export default function Checkout() {
       });
 
       if (!session?.id) {
-        throw new Error("Could not create your checkout session.");
+        throw new Error("Could not create your checkout request.");
       }
+
+      // Persist the request before opening WhatsApp.
+      const response =
+        await orderService.submitWhatsAppOrder(session.id);
+
+      const request = response?.request || response?.data || response;
+
+      const requestItems =
+        request?.items?.length
+          ? request.items
+          : items.map((item) => ({
+              product_name: item.name,
+              quantity: item.quantity,
+              unit_price: item.price,
+              subtotal:
+                Number(item.price) * Number(item.quantity),
+              size: item.selectedSize,
+              color: item.selectedColor,
+            }));
+
+      const reference =
+        request?.id ||
+        request?.session_id ||
+        session.id;
+
+      const messageLines = [
+        "Hello ZLIT! I would like to place an order.",
+        "",
+        "NEW ORDER REQUEST",
+        `Reference: ${reference}`,
+        "",
+        "CUSTOMER DETAILS",
+        `Name: ${form.fullName}`,
+        `Email: ${form.email || "Not provided"}`,
+        `Phone: ${form.phone}`,
+        "",
+        "DELIVERY DETAILS",
+        `Address: ${form.address}`,
+        `City: ${form.city}`,
+        `State: ${form.state}`,
+        `Additional information: ${form.notes || "None"}`,
+        "",
+        "ORDER ITEMS",
+      ];
+
+      requestItems.forEach((item, index) => {
+        const name =
+          item.product_name ||
+          item.name ||
+          "Product";
+
+        const quantity = Number(item.quantity || 1);
+
+        const price = Number(
+          item.unit_price ?? item.price ?? 0
+        );
+
+        const size =
+          item.size ||
+          item.selectedSize;
+
+        const color =
+          item.color ||
+          item.selectedColor;
+
+        messageLines.push(
+          `${index + 1}. ${name}`,
+          `   Quantity: ${quantity}`,
+          `   Unit price: ${formatMoney(price)}`,
+          `   Total: ${formatMoney(price * quantity)}`
+        );
+
+        if (size) messageLines.push(`   Size: ${size}`);
+        if (color) messageLines.push(`   Color: ${color}`);
+
+        messageLines.push("");
+      });
+
+      const savedSubtotal = Number(
+        request?.subtotal ?? orderSubtotal
+      );
+
+      const savedDeliveryFee = Number(
+        request?.delivery_fee ?? deliveryFee
+      );
+
+      const savedTotal = Number(
+        request?.total_amount ??
+          savedSubtotal + savedDeliveryFee
+      );
+
+      messageLines.push(
+        "ORDER SUMMARY",
+        `Subtotal: ${formatMoney(savedSubtotal)}`,
+        `Delivery fee: ${formatMoney(savedDeliveryFee)}`,
+        `TOTAL: ${formatMoney(savedTotal)}`,
+        "",
+        "Please confirm the availability of these items and my order.",
+        "",
+        "Thank you!"
+      );
+
+      const whatsappUrl =
+        `https://wa.me/${whatsappNumber}?text=` +
+        encodeURIComponent(messageLines.join("\n"));
 
       setRedirecting(true);
 
-      const payment = await orderService.initializePayment(session.id);
+      if (whatsappWindow && !whatsappWindow.closed) {
+        whatsappWindow.location.href = whatsappUrl;
+        navigate("/orders", { replace: true });
+      } else {
+        window.location.href = whatsappUrl;
+      }
 
-      window.location.assign(payment.authorization_url);
     } catch (err) {
-      console.error("Checkout error:", err);
+      console.error("WhatsApp checkout error:", err);
+
+      if (whatsappWindow && !whatsappWindow.closed) {
+        whatsappWindow.close();
+      }
 
       setError(
         err?.message ||
-          "We couldn't prepare your payment. Please try again."
+          "We couldn't submit your order request. Please try again."
       );
 
       setSubmitting(false);
@@ -162,8 +294,11 @@ export default function Checkout() {
           Add something to your cart before checking out.
         </p>
 
-        <Button onClick={() => navigate("/shop")}>
-          Continue shopping
+        <Button
+        onClick={() => navigate("/orders", { replace: true })}
+        className="mt-6"
+      >
+        View my orders
         </Button>
       </div>
     );
@@ -172,26 +307,33 @@ export default function Checkout() {
   if (redirecting) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center px-4 text-center">
-        <div className="w-20 h-20 rounded-full bg-[#C8102E]/10 flex items-center justify-center mb-6">
-          <LoaderCircle
+        <div className="w-20 h-20 rounded-full bg-[#25D366]/10 flex items-center justify-center mb-6">
+          <MessageCircle
             size={38}
-            className="text-[#C8102E] animate-spin"
+            className="text-[#25D366]"
           />
         </div>
 
         <h2 className="text-2xl font-bold text-white mb-3">
-          Preparing your payment
+          Your order request is ready
         </h2>
 
         <p className="text-gray-400 max-w-md">
-          Your checkout details have been received. You are being
-          redirected to Paystack to complete your payment securely.
+          Your request has been saved. WhatsApp is opening
+          with your order details so you can contact the store.
         </p>
 
         <div className="flex items-center gap-2 mt-6 text-sm text-gray-500">
           <ShieldCheck size={17} />
-          Secure payment powered by Paystack
+          Your cart remains saved until confirmation.
         </div>
+
+        <Button
+          onClick={() => navigate("/shop")}
+          className="mt-6"
+        >
+          Continue shopping
+        </Button>
       </div>
     );
   }
@@ -217,7 +359,7 @@ export default function Checkout() {
         </h1>
 
         <p className="text-gray-400 mt-2">
-          Enter your details and continue to secure payment.
+          Enter your details and submit your order request through WhatsApp.
         </p>
       </div>
 
@@ -329,18 +471,20 @@ export default function Checkout() {
             {submitting || loadingFee ? (
               <span className="flex items-center justify-center gap-2">
                 <LoaderCircle size={18} className="animate-spin" />
-                {loadingFee ? "Loading delivery fee..." : "Preparing payment..."}
+                {loadingFee
+                  ? "Loading delivery fee..."
+                  : "Submitting order request..."}
               </span>
             ) : (
               <span className="flex items-center justify-center gap-2">
-                <CheckCircle2 size={18} />
-                Continue to payment
+                <MessageCircle size={18} />
+                Submit order via WhatsApp
               </span>
             )}
           </Button>
 
           <p className="text-xs text-gray-500 text-center">
-            You will be redirected to Paystack to complete your payment.
+            Your order is not confirmed until the store reviews and accepts your request.
           </p>
         </div>
 
@@ -380,9 +524,9 @@ export default function Checkout() {
                 </div>
 
                 <p className="text-sm font-semibold text-white whitespace-nowrap">
-                  ₦{(
+                  {formatMoney(
                     Number(item.price) * Number(item.quantity)
-                  ).toLocaleString("en-NG")}
+                  )}
                 </p>
               </div>
             ))}
@@ -392,7 +536,7 @@ export default function Checkout() {
             <div className="flex justify-between text-sm">
               <span className="text-gray-400">Subtotal</span>
               <span className="text-white">
-                ₦{orderSubtotal.toLocaleString("en-NG")}
+                {formatMoney(orderSubtotal)}
               </span>
             </div>
 
@@ -401,7 +545,7 @@ export default function Checkout() {
               <span className="text-white">
                 {loadingFee
                   ? "Loading..."
-                  : `₦${deliveryFee.toLocaleString("en-NG")}`}
+                  : formatMoney(deliveryFee)}
               </span>
             </div>
 
@@ -411,14 +555,14 @@ export default function Checkout() {
               </span>
 
               <span className="text-xl font-bold text-[#C8102E]">
-                ₦{orderTotal.toLocaleString("en-NG")}
+                {formatMoney(orderTotal)}
               </span>
             </div>
           </div>
 
           <div className="mt-6 flex items-center gap-2 text-xs text-gray-500">
             <ShieldCheck size={16} />
-            Secure checkout powered by Paystack
+            Order requests are reviewed by ZLIT.
           </div>
         </aside>
       </form>

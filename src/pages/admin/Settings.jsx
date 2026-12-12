@@ -10,10 +10,13 @@ export default function Settings() {
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
   const [description, setDescription] = useState("");
+
   const [deliveryFee, setDeliveryFee] = useState("0");
+  const [whatsappNumber, setWhatsappNumber] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [savingDelivery, setSavingDelivery] = useState(false);
+  const [savingWhatsApp, setSavingWhatsApp] = useState(false);
   const [savingSetting, setSavingSetting] = useState(false);
 
   const [error, setError] = useState("");
@@ -37,8 +40,20 @@ export default function Settings() {
         (item) => item.setting_key === "delivery_fee"
       );
 
+      const whatsappSetting = settings.find(
+        (item) => item.setting_key === "whatsapp_number"
+      );
+
       if (feeSetting) {
-        setDeliveryFee(String(Number(feeSetting.setting_value) || 0));
+        setDeliveryFee(
+          String(Number(feeSetting.setting_value) || 0)
+        );
+      }
+
+      if (whatsappSetting) {
+        setWhatsappNumber(
+          String(whatsappSetting.setting_value || "")
+        );
       }
     }
 
@@ -83,6 +98,45 @@ export default function Settings() {
     }
 
     setSavingDelivery(false);
+  };
+
+  const saveWhatsAppNumber = async (e) => {
+    e.preventDefault();
+
+    const number = whatsappNumber.replace(/\D/g, "");
+
+    if (!/^234\d{10}$/.test(number)) {
+      setError(
+        "Enter a valid Nigerian WhatsApp number, e.g. 2348012345678."
+      );
+      return;
+    }
+
+    setSavingWhatsApp(true);
+    setError("");
+    setSuccess("");
+
+    const { error: saveError } = await supabase
+      .from("site_settings")
+      .upsert(
+        {
+          setting_key: "whatsapp_number",
+          setting_value: number,
+          description: "WhatsApp number receiving customer checkout requests.",
+          updated_by: user?.id,
+        },
+        { onConflict: "setting_key" }
+      );
+
+    if (saveError) {
+      setError(saveError.message);
+    } else {
+      setWhatsappNumber(number);
+      setSuccess("Checkout WhatsApp number updated successfully.");
+      await load();
+    }
+
+    setSavingWhatsApp(false);
   };
 
   const save = async (e) => {
@@ -137,6 +191,52 @@ export default function Settings() {
         </p>
       </div>
 
+      {/* WHATSAPP CHECKOUT NUMBER */}
+      <form
+        onSubmit={saveWhatsAppNumber}
+        className="space-y-4 rounded-card bg-zlit-surface p-5"
+      >
+        <div>
+          <h2 className="text-sm font-bold">
+            Checkout WhatsApp number
+          </h2>
+
+          <p className="mt-1 text-xs text-zlit-muted">
+            Customer checkout requests will be sent to this WhatsApp number.
+            You can change it whenever necessary.
+          </p>
+        </div>
+
+        <div>
+          <label className="mb-2 block text-xs text-zlit-muted">
+            Seller WhatsApp number
+          </label>
+
+          <input
+            type="tel"
+            required
+            value={whatsappNumber}
+            onChange={(e) =>
+              setWhatsappNumber(e.target.value.replace(/[^\d]/g, ""))
+            }
+            placeholder="2348012345678"
+            className="zl-input"
+          />
+
+          <p className="mt-2 text-[10px] text-zlit-muted">
+            Use international format without +, spaces or dashes.
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={savingWhatsApp || loading}
+          className="zl-primary disabled:opacity-50"
+        >
+          {savingWhatsApp ? "Saving..." : "Save WhatsApp number"}
+        </button>
+      </form>
+
       {/* GLOBAL DELIVERY FEE */}
       <form
         onSubmit={saveDeliveryFee}
@@ -146,6 +246,7 @@ export default function Settings() {
           <h2 className="text-sm font-bold">
             Global delivery fee
           </h2>
+
           <p className="mt-1 text-xs text-zlit-muted">
             This is the delivery charge applied to customer orders.
           </p>

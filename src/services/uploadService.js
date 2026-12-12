@@ -10,90 +10,106 @@ const ALLOWED_TYPES = {
   "image/webp": "webp",
 };
 
+const validateImage = (file) => {
+  if (!file) {
+    throw new Error("No image selected.");
+  }
+
+  if (!ALLOWED_TYPES[file.type]) {
+    throw new Error("Choose a JPG, PNG or WEBP image.");
+  }
+
+  if (file.size > MAX_SIZE) {
+    throw new Error("Image must be 5 MB or smaller.");
+  }
+};
+
+const uploadImage = async (file, folder) => {
+  validateImage(file);
+
+  const extension = ALLOWED_TYPES[file.type];
+
+  const randomId =
+    globalThis.crypto?.randomUUID?.() ||
+    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  const path = `${folder}/${randomId}.${extension}`;
+
+  const { data, error } = await supabase.storage
+    .from(BUCKET)
+    .upload(path, file, {
+      cacheControl: "3600",
+      upsert: false,
+      contentType: file.type,
+    });
+
+  if (error) {
+    console.error("SUPABASE STORAGE UPLOAD ERROR:", error);
+    throw error;
+  }
+
+  const { data: publicData } = supabase.storage
+    .from(BUCKET)
+    .getPublicUrl(data.path);
+
+  if (!publicData?.publicUrl) {
+    throw new Error("Could not generate the image URL.");
+  }
+
+  return publicData.publicUrl;
+};
+
 export const uploadService = {
   async productImage(file) {
-    if (!file) return null;
-
-    if (!ALLOWED_TYPES[file.type]) {
-      throw new Error("Choose a JPG, PNG or WEBP image.");
-    }
-
-    if (file.size > MAX_SIZE) {
-      throw new Error("Image must be 5 MB or smaller.");
-    }
-
-    const extension = ALLOWED_TYPES[file.type];
-
-    const path = `products/${crypto.randomUUID()}.${extension}`;
-
-    const { error } = await supabase.storage
-      .from(BUCKET)
-      .upload(path, file, {
-        cacheControl: "3600",
-        upsert: false,
-        contentType: file.type,
-      });
-
-    if (error) throw error;
-
-    const { data } = supabase.storage
-      .from(BUCKET)
-      .getPublicUrl(path);
-
-    return data.publicUrl;
+    return uploadImage(file, "products");
   },
+
+  async collectionImage(file) {
+  return uploadImage(file, "collections");
+},
 
   async productImages(files) {
     if (!files?.length) return [];
 
     const selectedFiles = Array.from(files);
 
-    // Validate every file before starting uploads.
-    for (const file of selectedFiles) {
-      if (!ALLOWED_TYPES[file.type]) {
-        throw new Error(
-          `${file.name}: Choose a JPG, PNG or WEBP image.`
-        );
-      }
-
-      if (file.size > MAX_SIZE) {
-        throw new Error(
-          `${file.name}: Image must be 5 MB or smaller.`
-        );
-      }
-    }
+    selectedFiles.forEach(validateImage);
 
     const uploadedPaths = [];
 
     try {
-      const urls = await Promise.all(
-        selectedFiles.map(async (file) => {
-          const extension = ALLOWED_TYPES[file.type];
-          const path = `products/${crypto.randomUUID()}.${extension}`;
+      const urls = [];
 
-          const { error } = await supabase.storage
-            .from(BUCKET)
-            .upload(path, file, {
-              cacheControl: "3600",
-              upsert: false,
-              contentType: file.type,
-            });
+      for (const file of selectedFiles) {
+        const extension = ALLOWED_TYPES[file.type];
 
-          if (error) throw error;
+        const randomId =
+          globalThis.crypto?.randomUUID?.() ||
+          `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-          uploadedPaths.push(path);
+        const path = `products/${randomId}.${extension}`;
 
-          const { data } = supabase.storage
-            .from(BUCKET)
-            .getPublicUrl(path);
+        const { data, error } = await supabase.storage
+          .from(BUCKET)
+          .upload(path, file, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: file.type,
+          });
 
-          return data.publicUrl;
-        })
-      );
+        if (error) throw error;
+
+        uploadedPaths.push(data.path);
+
+        const { data: publicData } = supabase.storage
+          .from(BUCKET)
+          .getPublicUrl(data.path);
+
+        urls.push(publicData.publicUrl);
+      }
 
       return urls;
     } catch (error) {
-      // Remove successfully uploaded files if another upload fails.
       if (uploadedPaths.length) {
         const { error: cleanupError } = await supabase.storage
           .from(BUCKET)

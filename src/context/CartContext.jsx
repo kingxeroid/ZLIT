@@ -42,6 +42,9 @@ function mapCartRows(data) {
       price: Number(
         row.product_variants?.price ?? row.products.price
       ),
+      compare_at_price: Number(
+        row.products.compare_at_price || 0
+      ),
       quantity: Number(row.quantity),
       cart_row_id: row.id,
     }));
@@ -55,12 +58,10 @@ export function CartProvider({ children }) {
 
   const cartRequest = useRef(0);
 
-  // Persist the current cart locally.
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
   }, [items]);
 
-  // Load the authenticated user's cart from Supabase.
   useEffect(() => {
     let active = true;
 
@@ -100,10 +101,7 @@ export function CartProvider({ children }) {
         `)
         .eq("user_id", user.id);
 
-      if (
-        !active ||
-        requestId !== cartRequest.current
-      ) {
+      if (!active || requestId !== cartRequest.current) {
         return;
       }
 
@@ -113,12 +111,7 @@ export function CartProvider({ children }) {
         return;
       }
 
-      // Important:
-      // Never migrate old localStorage items into an empty
-      // authenticated cart. An empty database cart may mean
-      // checkout was successfully completed.
       setItems(mapCartRows(data));
-
       setCartReady(true);
     };
 
@@ -129,7 +122,6 @@ export function CartProvider({ children }) {
     };
   }, [user?.id]);
 
-  // Save a product or variant to Supabase.
   const saveRow = useCallback(
     async (product, quantity) => {
       if (!user?.id) return;
@@ -258,10 +250,7 @@ export function CartProvider({ children }) {
 
         query.then(({ error }) => {
           if (error) {
-            console.error(
-              "Cart delete failed:",
-              error.message
-            );
+            console.error("Cart delete failed:", error.message);
           }
         });
       }
@@ -269,7 +258,6 @@ export function CartProvider({ children }) {
     [user?.id]
   );
 
-  // Clear all cart items when explicitly requested.
   const clearCart = useCallback(async () => {
     setItems([]);
 
@@ -286,7 +274,6 @@ export function CartProvider({ children }) {
     }
   }, [user?.id]);
 
-  // Reload the cart from Supabase after payment confirmation.
   const refreshCart = useCallback(async () => {
     if (!user?.id) {
       setItems([]);
@@ -323,7 +310,6 @@ export function CartProvider({ children }) {
 
     if (error) throw error;
 
-    // Ignore an older request if another cart refresh started.
     if (requestId !== cartRequest.current) return;
 
     setItems(mapCartRows(data));
@@ -333,8 +319,7 @@ export function CartProvider({ children }) {
   const totalItems = useMemo(
     () =>
       items.reduce(
-        (sum, item) =>
-          sum + Number(item.quantity || 0),
+        (sum, item) => sum + Number(item.quantity || 0),
         0
       ),
     [items]
@@ -352,11 +337,33 @@ export function CartProvider({ children }) {
     [items]
   );
 
+  // Total savings across all discounted products and quantities.
+  const totalSaved = useMemo(
+    () =>
+      items.reduce((sum, item) => {
+        const sellingPrice = Number(item.price || 0);
+        const originalPrice = Number(item.compare_at_price || 0);
+        const quantity = Number(item.quantity || 0);
+
+        const savingPerItem =
+          originalPrice > sellingPrice
+            ? originalPrice - sellingPrice
+            : 0;
+
+        return sum + savingPerItem * quantity;
+      }, 0),
+    [items]
+  );
+
+  const originalSubtotal = subtotal + totalSaved;
+
   const value = useMemo(
     () => ({
       items,
       totalItems,
       subtotal,
+      totalSaved,
+      originalSubtotal,
       cartReady,
       addToCart,
       updateQuantity,
@@ -368,6 +375,8 @@ export function CartProvider({ children }) {
       items,
       totalItems,
       subtotal,
+      totalSaved,
+      originalSubtotal,
       cartReady,
       addToCart,
       updateQuantity,

@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -9,6 +9,12 @@ import {
   ShoppingBag,
   AlertCircle,
   MessageCircle,
+  Tag,
+  Truck,
+  Sparkles,
+  X,
+  MapPin,
+  PackageCheck,
 } from "lucide-react";
 
 import useCart from "../../hooks/useCart";
@@ -18,6 +24,55 @@ import Button from "../../components/common/Button";
 import Input from "../../components/common/Input";
 
 import { orderService } from "../../services/orderService";
+
+const formatMoney = (amount) =>
+  `₦${Number(amount || 0).toLocaleString("en-NG")}`;
+
+function getItemDiscount(item) {
+  const currentPrice = Number(item.price || 0);
+  const originalPrice = Number(
+    item.compare_price || item.comparePrice || 0
+  );
+
+  if (originalPrice <= currentPrice || originalPrice <= 0) {
+    return { percentage: 0, saved: 0, originalPrice };
+  }
+
+  return {
+    percentage: Math.round(
+      ((originalPrice - currentPrice) / originalPrice) * 100
+    ),
+    saved: (originalPrice - currentPrice) * Number(item.quantity || 1),
+    originalPrice,
+  };
+}
+
+function CheckoutSkeleton() {
+  return (
+    <div className="mx-auto max-w-7xl animate-pulse px-4 py-10 sm:px-6">
+      <div className="h-4 w-20 rounded bg-white/10" />
+      <div className="mt-8 h-10 w-64 rounded bg-white/10" />
+
+      <div className="mt-10 grid gap-8 lg:grid-cols-[1fr_400px]">
+        <div className="space-y-6">
+          {[1, 2].map((item) => (
+            <div
+              key={item}
+              className="space-y-5 rounded-3xl bg-[#242427] p-6"
+            >
+              <div className="h-5 w-40 rounded bg-white/10" />
+              <div className="h-12 rounded-xl bg-white/10" />
+              <div className="h-12 rounded-xl bg-white/10" />
+              <div className="h-12 rounded-xl bg-white/10" />
+            </div>
+          ))}
+        </div>
+
+        <div className="h-96 rounded-3xl bg-[#242427]" />
+      </div>
+    </div>
+  );
+}
 
 export default function Checkout() {
   const navigate = useNavigate();
@@ -45,6 +100,23 @@ export default function Checkout() {
   const orderSubtotal = Number(subtotal || 0);
   const orderTotal = orderSubtotal + Number(deliveryFee || 0);
 
+  const discountSummary = useMemo(() => {
+    return items.reduce(
+      (summary, item) => {
+        const discount = getItemDiscount(item);
+
+        summary.totalSaved += discount.saved;
+
+        if (discount.percentage > 0) {
+          summary.discountedItems += 1;
+        }
+
+        return summary;
+      },
+      { totalSaved: 0, discountedItems: 0 }
+    );
+  }, [items]);
+
   useEffect(() => {
     let active = true;
 
@@ -54,9 +126,7 @@ export default function Checkout() {
 
         const fee = await orderService.getDeliveryFee();
 
-        if (active) {
-          setDeliveryFee(Number(fee || 0));
-        }
+        if (active) setDeliveryFee(Number(fee || 0));
       } catch (err) {
         console.error("Delivery fee error:", err);
 
@@ -85,9 +155,6 @@ export default function Checkout() {
       [name]: value,
     }));
   };
-
-  const formatMoney = (amount) =>
-    `₦${Number(amount || 0).toLocaleString("en-NG")}`;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -120,14 +187,11 @@ export default function Checkout() {
       return;
     }
 
-    // Open a blank tab immediately to avoid popup blocking
-    // while the Supabase requests are processing.
     const whatsappWindow = window.open("", "_blank");
 
     try {
       setSubmitting(true);
 
-      // Get the latest seller WhatsApp number.
       const whatsappNumber =
         await orderService.getCheckoutWhatsAppNumber();
 
@@ -137,7 +201,6 @@ export default function Checkout() {
         );
       }
 
-      // Create the checkout session in Supabase.
       const session = await orderService.createCheckoutSession({
         customer: form,
         note: form.notes,
@@ -148,7 +211,6 @@ export default function Checkout() {
         throw new Error("Could not create your checkout request.");
       }
 
-      // Persist the request before opening WhatsApp.
       const response =
         await orderService.submitWhatsAppOrder(session.id);
 
@@ -168,9 +230,7 @@ export default function Checkout() {
             }));
 
       const reference =
-        request?.id ||
-        request?.session_id ||
-        session.id;
+        request?.id || request?.session_id || session.id;
 
       const messageLines = [
         "Hello ZLIT! I would like to place an order.",
@@ -193,24 +253,9 @@ export default function Checkout() {
       ];
 
       requestItems.forEach((item, index) => {
-        const name =
-          item.product_name ||
-          item.name ||
-          "Product";
-
+        const name = item.product_name || item.name || "Product";
         const quantity = Number(item.quantity || 1);
-
-        const price = Number(
-          item.unit_price ?? item.price ?? 0
-        );
-
-        const size =
-          item.size ||
-          item.selectedSize;
-
-        const color =
-          item.color ||
-          item.selectedColor;
+        const price = Number(item.unit_price ?? item.price ?? 0);
 
         messageLines.push(
           `${index + 1}. ${name}`,
@@ -219,8 +264,13 @@ export default function Checkout() {
           `   Total: ${formatMoney(price * quantity)}`
         );
 
-        if (size) messageLines.push(`   Size: ${size}`);
-        if (color) messageLines.push(`   Color: ${color}`);
+        if (item.size || item.selectedSize) {
+          messageLines.push(`   Size: ${item.size || item.selectedSize}`);
+        }
+
+        if (item.color || item.selectedColor) {
+          messageLines.push(`   Color: ${item.color || item.selectedColor}`);
+        }
 
         messageLines.push("");
       });
@@ -261,7 +311,6 @@ export default function Checkout() {
       } else {
         window.location.href = whatsappUrl;
       }
-
     } catch (err) {
       console.error("WhatsApp checkout error:", err);
 
@@ -279,26 +328,28 @@ export default function Checkout() {
     }
   };
 
+  if (loadingFee && !error) {
+    return <CheckoutSkeleton />;
+  }
+
   if (!items?.length && !redirecting) {
     return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center px-4 text-center">
-        <div className="w-20 h-20 rounded-full bg-[#242427] flex items-center justify-center mb-5">
-          <ShoppingBag size={32} className="text-gray-400" />
+      <div className="flex min-h-[75vh] flex-col items-center justify-center px-4 text-center">
+        <div className="flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#242427] text-zlit-muted">
+          <ShoppingBag size={32} />
         </div>
 
-        <h2 className="text-2xl font-bold text-white mb-2">
-          Your cart is empty
+        <h2 className="mt-6 font-display text-2xl font-bold">
+          Your cart is empty.
         </h2>
 
-        <p className="text-gray-400 mb-6">
-          Add something to your cart before checking out.
+        <p className="mt-2 max-w-sm text-sm text-zlit-muted">
+          Your next favourite piece is waiting. Explore the store and add
+          something you love.
         </p>
 
-        <Button
-        onClick={() => navigate("/orders", { replace: true })}
-        className="mt-6"
-      >
-        View my orders
+        <Button onClick={() => navigate("/shop")} className="mt-7">
+          Explore the store
         </Button>
       </div>
     );
@@ -306,72 +357,100 @@ export default function Checkout() {
 
   if (redirecting) {
     return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center px-4 text-center">
-        <div className="w-20 h-20 rounded-full bg-[#25D366]/10 flex items-center justify-center mb-6">
-          <MessageCircle
-            size={38}
-            className="text-[#25D366]"
-          />
+      <div className="flex min-h-[75vh] flex-col items-center justify-center px-4 text-center">
+        <div className="flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#25D366]/10 text-[#25D366]">
+          <MessageCircle size={38} />
         </div>
 
-        <h2 className="text-2xl font-bold text-white mb-3">
-          Your order request is ready
+        <h2 className="mt-6 font-display text-2xl font-bold">
+          Your order request is ready.
         </h2>
 
-        <p className="text-gray-400 max-w-md">
-          Your request has been saved. WhatsApp is opening
-          with your order details so you can contact the store.
+        <p className="mt-3 max-w-md text-sm leading-6 text-zlit-muted">
+          Your request has been saved. WhatsApp is opening with your order
+          details so you can contact the store.
         </p>
 
-        <div className="flex items-center gap-2 mt-6 text-sm text-gray-500">
-          <ShieldCheck size={17} />
+        <div className="mt-6 flex items-center gap-2 text-xs text-zlit-muted">
+          <ShieldCheck size={16} className="text-emerald-400" />
           Your cart remains saved until confirmation.
         </div>
 
-        <Button
-          onClick={() => navigate("/shop")}
-          className="mt-6"
-        >
-          Continue shopping
+        <Button onClick={() => navigate("/orders")} className="mt-7">
+          View my orders
         </Button>
       </div>
     );
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 md:py-12">
+    <div className="mx-auto max-w-7xl px-4 pb-20 pt-8 sm:px-6 lg:px-8">
+      {/* Header */}
       <button
         type="button"
         onClick={() => navigate(-1)}
-        className="flex items-center gap-2 text-gray-400 hover:text-white transition mb-8"
+        className="mb-8 inline-flex items-center gap-2 text-xs font-semibold text-zlit-muted transition hover:text-white"
       >
-        <ArrowLeft size={18} />
+        <ArrowLeft size={16} />
         Back
       </button>
 
-      <div className="mb-8">
-        <p className="text-[#C8102E] text-sm font-semibold tracking-widest uppercase mb-2">
-          ZLIT CHECKOUT
-        </p>
+      <div className="relative mb-10 overflow-hidden rounded-[28px] bg-[#242427] p-6 sm:p-9">
+        <div className="pointer-events-none absolute -right-12 -top-16 h-56 w-56 rounded-full bg-zlit-red/10 blur-3xl" />
 
-        <h1 className="text-3xl md:text-4xl font-bold text-white">
-          Complete your order
-        </h1>
+        <div className="relative">
+          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.3em] text-zlit-red">
+            <span className="h-1.5 w-1.5 rounded-full bg-zlit-red" />
+            ZLIT CHECKOUT
+          </div>
 
-        <p className="text-gray-400 mt-2">
-          Enter your details and submit your order request through WhatsApp.
-        </p>
+          <h1 className="mt-4 font-display text-3xl font-extrabold sm:text-5xl">
+            Almost yours.
+          </h1>
+
+          <p className="mt-3 max-w-lg text-sm leading-6 text-zlit-muted">
+            Complete your delivery details and send your order request
+            directly to the ZLIT team.
+          </p>
+
+          <div className="mt-6 flex flex-wrap gap-2">
+            <span className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-2 text-[10px] font-semibold text-zlit-muted">
+              {items.length} {items.length === 1 ? "ITEM" : "ITEMS"}
+            </span>
+
+            {discountSummary.totalSaved > 0 && (
+              <span className="rounded-full bg-zlit-red/10 px-3 py-2 text-[10px] font-bold text-zlit-red">
+                YOU SAVE {formatMoney(discountSummary.totalSaved)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <ShoppingBag
+          size={100}
+          className="pointer-events-none absolute bottom-5 right-7 hidden text-white/[0.035] sm:block"
+        />
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-8 items-start"
+        className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[1fr_390px]"
       >
+        {/* Customer details */}
         <div className="space-y-6">
-          <section className="bg-[#242427] border border-white/5 rounded-2xl p-5 sm:p-7">
-            <h2 className="text-lg font-semibold text-white mb-6">
-              Contact information
-            </h2>
+          <section className="rounded-[26px] border border-white/[0.06] bg-[#242427] p-5 sm:p-7">
+            <div className="mb-7 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zlit-red/10 text-zlit-red">
+                <MessageCircle size={18} />
+              </div>
+
+              <div>
+                <h2 className="text-sm font-bold">Contact information</h2>
+                <p className="mt-1 text-[10px] text-zlit-muted">
+                  How should we reach you?
+                </p>
+              </div>
+            </div>
 
             <div className="space-y-5">
               <Input
@@ -404,10 +483,21 @@ export default function Checkout() {
             </div>
           </section>
 
-          <section className="bg-[#242427] border border-white/5 rounded-2xl p-5 sm:p-7">
-            <h2 className="text-lg font-semibold text-white mb-6">
-              Redeemer's University delivery details
-            </h2>
+          <section className="rounded-[26px] border border-white/[0.06] bg-[#242427] p-5 sm:p-7">
+            <div className="mb-7 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zlit-red/10 text-zlit-red">
+                <MapPin size={18} />
+              </div>
+
+              <div>
+                <h2 className="text-sm font-bold">
+                  Delivery information
+                </h2>
+                <p className="mt-1 text-[10px] text-zlit-muted">
+                  Where should we deliver your order?
+                </p>
+              </div>
+            </div>
 
             <div className="space-y-5">
               <Input
@@ -419,7 +509,7 @@ export default function Checkout() {
                 required
               />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <Input
                   label="City"
                   name="city"
@@ -440,8 +530,8 @@ export default function Checkout() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">
-                  Other information we might need to reach you
+                <label className="mb-2 block text-xs font-semibold text-gray-300">
+                  Additional delivery information
                 </label>
 
                 <textarea
@@ -449,16 +539,16 @@ export default function Checkout() {
                   value={form.notes}
                   onChange={handleChange}
                   rows={4}
-                  placeholder="Additional delivery information (optional)"
-                  className="w-full rounded-xl bg-[#171719] border border-white/10 text-white placeholder:text-gray-600 px-4 py-3 outline-none focus:border-[#C8102E] transition resize-none"
+                  placeholder="Landmark, room number or other helpful details..."
+                  className="w-full resize-none rounded-2xl border border-white/10 bg-[#171719] px-4 py-3 text-sm text-white outline-none transition placeholder:text-gray-600 focus:border-zlit-red"
                 />
               </div>
             </div>
           </section>
 
           {error && (
-            <div className="flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-300">
-              <AlertCircle size={20} className="shrink-0 mt-0.5" />
+            <div className="flex items-start gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-red-300">
+              <AlertCircle size={19} className="mt-0.5 shrink-0" />
               <p className="text-sm">{error}</p>
             </div>
           )}
@@ -468,12 +558,10 @@ export default function Checkout() {
             disabled={submitting || loadingFee}
             className="w-full"
           >
-            {submitting || loadingFee ? (
+            {submitting ? (
               <span className="flex items-center justify-center gap-2">
                 <LoaderCircle size={18} className="animate-spin" />
-                {loadingFee
-                  ? "Loading delivery fee..."
-                  : "Submitting order request..."}
+                Submitting request...
               </span>
             ) : (
               <span className="flex items-center justify-center gap-2">
@@ -483,86 +571,179 @@ export default function Checkout() {
             )}
           </Button>
 
-          <p className="text-xs text-gray-500 text-center">
-            Your order is not confirmed until the store reviews and accepts your request.
+          <p className="text-center text-[10px] leading-5 text-zlit-muted">
+            Your order is not confirmed until the ZLIT team reviews and
+            accepts your request.
           </p>
         </div>
 
-        <aside className="bg-[#242427] border border-white/5 rounded-2xl p-5 sm:p-6 lg:sticky lg:top-24">
-          <h2 className="text-lg font-semibold text-white mb-6">
-            Order summary
-          </h2>
+        {/* Order summary */}
+        <aside className="overflow-hidden rounded-[26px] border border-white/[0.06] bg-[#242427] lg:sticky lg:top-24">
+          <div className="border-b border-white/[0.06] p-5 sm:p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold">Your order</h2>
 
-          <div className="space-y-5">
-            {items.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center gap-4"
-              >
-                <div className="w-16 h-20 rounded-xl bg-[#171719] overflow-hidden shrink-0">
-                  <img
-                    src={item.image}
-                    alt={item.name}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
+              <span className="rounded-full bg-white/[0.05] px-3 py-1 text-[10px] font-bold text-zlit-muted">
+                {items.length} ITEMS
+              </span>
+            </div>
+          </div>
 
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-sm font-medium text-white truncate">
-                    {item.name}
-                  </h3>
+          <div className="space-y-5 p-5 sm:p-6">
+            {items.map((item) => {
+              const discount = getItemDiscount(item);
 
-                  <p className="text-xs text-gray-500 mt-1">
-                    Qty: {item.quantity}
-                  </p>
+              return (
+                <div key={item.id} className="flex gap-3">
+                  <div className="relative h-20 w-16 shrink-0 overflow-hidden rounded-xl bg-[#171719]">
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      className="h-full w-full object-cover"
+                    />
 
-                  {item.selectedSize && (
-                    <p className="text-xs text-gray-500 mt-1">
-                      Size: {item.selectedSize}
+                    {discount.percentage > 0 && (
+                      <span className="absolute bottom-1 left-1 rounded-md bg-zlit-red px-1.5 py-1 text-[8px] font-extrabold text-white">
+                        -{discount.percentage}%
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-xs font-bold text-white">
+                      {item.name}
+                    </h3>
+
+                    <p className="mt-1 text-[10px] text-zlit-muted">
+                      Quantity: {item.quantity}
                     </p>
-                  )}
+
+                    {item.selectedSize && (
+                      <p className="mt-1 text-[10px] text-zlit-muted">
+                        Size: {item.selectedSize}
+                      </p>
+                    )}
+
+                    {item.selectedColor && (
+                      <p className="mt-1 text-[10px] text-zlit-muted">
+                        Color: {item.selectedColor}
+                      </p>
+                    )}
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-white">
+                        {formatMoney(
+                          Number(item.price) * Number(item.quantity)
+                        )}
+                      </span>
+
+                      {discount.percentage > 0 && (
+                        <span className="text-[10px] text-zlit-muted line-through">
+                          {formatMoney(
+                            discount.originalPrice * Number(item.quantity)
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Savings summary */}
+          {discountSummary.totalSaved > 0 && (
+            <div className="mx-5 rounded-2xl border border-zlit-red/20 bg-zlit-red/[0.07] p-4 sm:mx-6">
+              <div className="flex items-center gap-2 text-zlit-red">
+                <Sparkles size={15} />
+                <span className="text-[10px] font-extrabold uppercase tracking-wider">
+                  You're getting a deal
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] text-zlit-muted">
+                    Total savings
+                  </p>
+                  <p className="mt-1 text-lg font-extrabold text-white">
+                    {formatMoney(discountSummary.totalSaved)}
+                  </p>
                 </div>
 
-                <p className="text-sm font-semibold text-white whitespace-nowrap">
-                  {formatMoney(
-                    Number(item.price) * Number(item.quantity)
-                  )}
-                </p>
+                <div className="rounded-xl bg-zlit-red px-3 py-2 text-center">
+                  <p className="text-lg font-black text-white">
+                    {discountSummary.discountedItems}
+                  </p>
+                  <p className="text-[8px] font-bold uppercase text-white/80">
+                    Discounted
+                  </p>
+                </div>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
 
-          <div className="border-t border-white/10 mt-6 pt-5 space-y-3">
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-400">Subtotal</span>
-              <span className="text-white">
-                {formatMoney(orderSubtotal)}
-              </span>
+          {/* Price breakdown */}
+          <div className="mt-5 border-t border-white/[0.06] p-5 sm:p-6">
+            <div className="space-y-3">
+              <div className="flex justify-between text-xs">
+                <span className="text-zlit-muted">Subtotal</span>
+                <span className="font-semibold text-white">
+                  {formatMoney(orderSubtotal)}
+                </span>
+              </div>
+
+              {discountSummary.totalSaved > 0 && (
+                <div className="flex justify-between text-xs">
+                  <span className="flex items-center gap-1.5 text-emerald-400">
+                    <Tag size={13} />
+                    You saved
+                  </span>
+                  <span className="font-semibold text-emerald-400">
+                    -{formatMoney(discountSummary.totalSaved)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex justify-between text-xs">
+                <span className="flex items-center gap-1.5 text-zlit-muted">
+                  <Truck size={14} />
+                  Delivery fee
+                </span>
+                <span className="font-semibold text-white">
+                  {formatMoney(deliveryFee)}
+                </span>
+              </div>
             </div>
 
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-400">Delivery fee</span>
-              <span className="text-white">
-                {loadingFee
-                  ? "Loading..."
-                  : formatMoney(deliveryFee)}
-              </span>
+            <div className="mt-5 border-t border-white/[0.08] pt-5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    Total to pay
+                  </p>
+                  <p className="mt-1 text-[9px] text-zlit-muted">
+                    Subject to order confirmation
+                  </p>
+                </div>
+
+                <span className="text-xl font-black text-zlit-red">
+                  {formatMoney(orderTotal)}
+                </span>
+              </div>
             </div>
 
-            <div className="border-t border-white/10 pt-4 flex justify-between items-center">
-              <span className="font-semibold text-white">
-                Total
-              </span>
+            <div className="mt-6 space-y-3">
+              <div className="flex items-center gap-2 text-[10px] text-zlit-muted">
+                <ShieldCheck size={15} className="text-emerald-400" />
+                Secure order request
+              </div>
 
-              <span className="text-xl font-bold text-[#C8102E]">
-                {formatMoney(orderTotal)}
-              </span>
+              <div className="flex items-center gap-2 text-[10px] text-zlit-muted">
+                <PackageCheck size={15} className="text-zlit-red" />
+                Seller confirms availability before processing
+              </div>
             </div>
-          </div>
-
-          <div className="mt-6 flex items-center gap-2 text-xs text-gray-500">
-            <ShieldCheck size={16} />
-            Order requests are reviewed by ZLIT.
           </div>
         </aside>
       </form>
